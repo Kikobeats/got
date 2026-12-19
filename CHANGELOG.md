@@ -1,3 +1,9 @@
+## [11.8.14](https://github.com/kikobeats/got/compare/v11.8.13...v11.8.14) (2026-12-19)
+
+### Bug Fixes
+
+* keep the errors of each address a connect tried ([#17](https://github.com/kikobeats/got/issues/17)) ([aeef23e](https://github.com/kikobeats/got/commit/aeef23e2b5342e050803e5b1c074d58ec8d8c94a))
+
 ## [11.8.13](https://github.com/kikobeats/got/compare/v11.8.12...v11.8.13) (2026-11-15)
 
 ## [11.8.12](https://github.com/kikobeats/got/compare/v11.8.11...v11.8.12) (2026-11-15)
