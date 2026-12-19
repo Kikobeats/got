@@ -326,3 +326,95 @@ test.serial('custom stack trace', withServer, async (t, _server, got) => {
 		disable();
 	}
 });
+
+test('keeps the error of each address a connect tried', async t => {
+	const server = net.createServer();
+	await new Promise<void>(resolve => {
+		server.listen(0, '127.0.0.1', resolve);
+	});
+	const {port} = server.address() as net.AddressInfo;
+	await new Promise(resolve => {
+		server.close(resolve);
+	});
+
+	const lookup = (_hostname: string, options: {all?: boolean}, callback: (error: null, addresses: Array<{address: string; family: number}>) => void) => {
+		t.true(options.all);
+		callback(null, [
+			{address: '127.0.0.1', family: 4},
+			{address: '::1', family: 6}
+		]);
+	};
+
+	const agent = new http.Agent({autoSelectFamily: true} as any);
+	try {
+		const error = await t.throwsAsync<RequestError>(got(`http://dual.localhost:${port}`, {
+			agent: {http: agent},
+			lookup: lookup as any,
+			retry: 0
+		}));
+		t.is(error.code, 'ECONNREFUSED');
+		t.false({}.propertyIsEnumerable.call(error, 'errors'));
+		const attempts = error.errors as Array<{code?: string; address?: string}>;
+		t.deepEqual(attempts.map(attempt => attempt.address), ['127.0.0.1', '::1']);
+		t.is(attempts[0]!.code, 'ECONNREFUSED');
+		t.regex(attempts[1]!.code!, /^E[A-Z\d_]+$/);
+	} finally {
+		agent.destroy();
+	}
+});
+
+test('an error with one cause has no errors', withServer, async (t, server, got) => {
+	server.get('/', (_request, response) => {
+		response.statusCode = 404;
+		response.end();
+	});
+
+	const error = await t.throwsAsync<HTTPError>(got(''));
+	t.is(error.errors, undefined);
+	t.false({}.hasOwnProperty.call(error, 'errors'));
+});
+
+test('ignores non-array `errors` property on underlying error', async t => {
+	const error = await t.throwsAsync<RequestError>(got('https://example.com', {
+		request: () => {
+			throw Object.assign(new Error('boom'), {errors: 'not-an-array'});
+		}
+	}));
+
+	t.is(error.errors, undefined);
+	t.false({}.hasOwnProperty.call(error, 'errors'));
+});
+
+test('keeps an empty `errors` array on underlying error', async t => {
+	const causeErrors: unknown[] = [];
+	const error = await t.throwsAsync<RequestError>(got('https://example.com', {
+		request: () => {
+			throw Object.assign(new Error('boom'), {errors: causeErrors});
+		}
+	}));
+
+	t.is(error.errors, causeErrors);
+	t.true({}.hasOwnProperty.call(error, 'errors'));
+	t.false({}.propertyIsEnumerable.call(error, 'errors'));
+});
+
+test('reads `errors` property on underlying error only once', async t => {
+	const causeErrors = [new Error('first')];
+	let reads = 0;
+	const cause = new Error('boom');
+	Object.defineProperty(cause, 'errors', {
+		get() {
+			reads++;
+			return causeErrors;
+		}
+	});
+
+	const error = await t.throwsAsync<RequestError>(got('https://example.com', {
+		request: () => {
+			throw cause;
+		}
+	}));
+
+	t.is(reads, 1);
+	t.is(error.errors, causeErrors);
+});
