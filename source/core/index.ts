@@ -1192,13 +1192,21 @@ export class RequestError extends Error {
 	readonly response?: Response;
 	readonly request?: Request;
 	readonly timings?: Timings;
+	declare readonly errors?: unknown[];
 
-	constructor(message: string, error: Partial<Error & {code?: string}>, self: Request | NormalizedOptions) {
+	constructor(message: string, error: Partial<Error & {code?: string; errors?: unknown[]}>, self: Request | NormalizedOptions) {
 		super(message);
 		Error.captureStackTrace(this, this.constructor);
 
 		this.name = 'RequestError';
 		this.code = error.code ?? 'ERR_GOT_REQUEST_ERROR';
+
+		if (is.array(error.errors)) {
+			Object.defineProperty(this, 'errors', {
+				enumerable: false,
+				value: error.errors
+			});
+		}
 
 		if (self instanceof Request) {
 			Object.defineProperty(this, 'request', {

@@ -326,3 +326,42 @@ test.serial('custom stack trace', withServer, async (t, _server, got) => {
 		disable();
 	}
 });
+
+test('keeps the error of each address a connect tried', async t => {
+	const server = net.createServer();
+	await new Promise<void>(resolve => {
+		server.listen(0, '127.0.0.1', resolve);
+	});
+	const {port} = server.address() as net.AddressInfo;
+	await new Promise(resolve => {
+		server.close(resolve);
+	});
+
+	const lookup = (_hostname: string, options: any, callback: any) => {
+		const addresses = [{address: '127.0.0.1', family: 4}, {address: '::1', family: 6}];
+		if (options.all) {
+			callback(null, addresses);
+			return;
+		}
+
+		callback(null, addresses[0]!.address, 4);
+	};
+
+	const error = await t.throwsAsync<RequestError>(got(`http://dual.localhost:${port}`, {lookup, retry: 0} as any));
+	t.is(error.code, 'ECONNREFUSED');
+	t.false({}.propertyIsEnumerable.call(error, 'errors'));
+	t.deepEqual(error.errors!.map((attempt: any) => `${attempt.code as string} ${attempt.address as string}`), [
+		'ECONNREFUSED 127.0.0.1',
+		'ECONNREFUSED ::1'
+	]);
+});
+
+test('an error with one cause has no errors', withServer, async (t, server, got) => {
+	server.get('/', (_request, response) => {
+		response.statusCode = 404;
+		response.end();
+	});
+
+	const error = await t.throwsAsync<HTTPError>(got(''));
+	t.is(error.errors, undefined);
+});
