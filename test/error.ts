@@ -337,19 +337,12 @@ test('keeps the error of each address a connect tried', async t => {
 		server.close(resolve);
 	});
 
-	const lookup = (_hostname: string, options: any, callback?: any) => {
-		const addresses = [{address: '127.0.0.1', family: 4}, {address: '::1', family: 6}];
-		if (typeof options === 'function') {
-			options(null, addresses[0]!.address, 4);
-			return;
-		}
-
-		if (options.all) {
-			callback(null, addresses);
-			return;
-		}
-
-		callback(null, addresses[0]!.address, 4);
+	const lookup = (_hostname: string, options: {all?: boolean}, callback: (error: null, addresses: Array<{address: string; family: number}>) => void) => {
+		t.true(options.all);
+		callback(null, [
+			{address: '127.0.0.1', family: 4},
+			{address: '::1', family: 6}
+		]);
 	};
 
 	const agent = new http.Agent({autoSelectFamily: true} as any);
@@ -364,7 +357,7 @@ test('keeps the error of each address a connect tried', async t => {
 		const attempts = error.errors as Array<{code?: string; address?: string}>;
 		t.deepEqual(attempts.map(attempt => attempt.address), ['127.0.0.1', '::1']);
 		t.is(attempts[0]!.code, 'ECONNREFUSED');
-		t.regex(attempts[1]!.code ?? '', /^E[A-Z\d_]+$/);
+		t.regex(attempts[1]!.code!, /^E[A-Z\d_]+$/);
 	} finally {
 		agent.destroy();
 	}
@@ -403,4 +396,25 @@ test('keeps an empty `errors` array on underlying error', async t => {
 	t.is(error.errors, causeErrors);
 	t.true({}.hasOwnProperty.call(error, 'errors'));
 	t.false({}.propertyIsEnumerable.call(error, 'errors'));
+});
+
+test('reads `errors` property on underlying error only once', async t => {
+	const causeErrors = [new Error('first')];
+	let reads = 0;
+	const cause = new Error('boom');
+	Object.defineProperty(cause, 'errors', {
+		get() {
+			reads++;
+			return causeErrors;
+		}
+	});
+
+	const error = await t.throwsAsync<RequestError>(got('https://example.com', {
+		request: () => {
+			throw cause;
+		}
+	}));
+
+	t.is(reads, 1);
+	t.is(error.errors, causeErrors);
 });

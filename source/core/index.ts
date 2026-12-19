@@ -1201,10 +1201,11 @@ export class RequestError extends Error {
 		this.name = 'RequestError';
 		this.code = error.code ?? 'ERR_GOT_REQUEST_ERROR';
 
-		if (is.array(error.errors)) {
+		const {errors} = error;
+		if (is.array(errors)) {
 			Object.defineProperty(this, 'errors', {
 				enumerable: false,
-				value: error.errors
+				value: errors
 			});
 		}
 
