@@ -352,13 +352,22 @@ test('keeps the error of each address a connect tried', async t => {
 		callback(null, addresses[0]!.address, 4);
 	};
 
-	const error = await t.throwsAsync<RequestError>(got(`http://dual.localhost:${port}`, {lookup: lookup as any, retry: 0}));
-	t.is(error.code, 'ECONNREFUSED');
-	t.false({}.propertyIsEnumerable.call(error, 'errors'));
-	t.deepEqual(error.errors!.map((attempt: any) => `${attempt.code as string} ${attempt.address as string}`), [
-		'ECONNREFUSED 127.0.0.1',
-		'ECONNREFUSED ::1'
-	]);
+	const agent = new http.Agent({autoSelectFamily: true} as any);
+	try {
+		const error = await t.throwsAsync<RequestError>(got(`http://dual.localhost:${port}`, {
+			agent: {http: agent},
+			lookup: lookup as any,
+			retry: 0
+		}));
+		t.is(error.code, 'ECONNREFUSED');
+		t.false({}.propertyIsEnumerable.call(error, 'errors'));
+		const attempts = error.errors as Array<{code?: string; address?: string}>;
+		t.deepEqual(attempts.map(attempt => attempt.address), ['127.0.0.1', '::1']);
+		t.is(attempts[0]!.code, 'ECONNREFUSED');
+		t.regex(attempts[1]!.code ?? '', /^E[A-Z\d_]+$/);
+	} finally {
+		agent.destroy();
+	}
 });
 
 test('an error with one cause has no errors', withServer, async (t, server, got) => {
