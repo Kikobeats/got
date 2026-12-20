@@ -291,17 +291,22 @@ test('redirect response contains UTF-8 with URI encoding', withServer, async (t,
 	t.is((await got('redirect-with-uri-encoded-location')).body, 'reached');
 });
 
-test('throws on malformed redirect URI', withServer, async (t, server, got) => {
-	server.get('/', (_request, response) => {
-		response.writeHead(302, {
-			location: '/%D8'
-		});
-		response.end();
+test('follows a redirect whose location is not utf-8 or has a bare percent sign as is', withServer, async (t, server, got) => {
+	server.use((request, response) => {
+		if (request.url === '/') {
+			response.writeHead(302, {
+				location: '/%D8?sq=the%'
+			});
+			response.end();
+			return;
+		}
+
+		response.end(request.url);
 	});
 
-	await t.throwsAsync(got(''), {
-		message: 'URI malformed'
-	});
+	const {body, redirectUrls} = await got('');
+	t.is(body, '/%D8?sq=the%');
+	t.deepEqual(redirectUrls, [`${server.url}/%D8?sq=the%`]);
 });
 
 test('throws on invalid redirect URL', withServer, async (t, server, got) => {
