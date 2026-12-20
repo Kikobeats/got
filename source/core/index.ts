@@ -1488,7 +1488,6 @@ export default class Request extends Duplex implements RequestEvents<Request> {
 				}
 
 				this.requestUrl = normalizedURL.toString();
-				decodeURI(this.requestUrl);
 
 				await this._finalizeBody();
 				await this._makeRequest();
@@ -2153,7 +2152,6 @@ export default class Request extends Duplex implements RequestEvents<Request> {
 				// Handles invalid URLs. See https://github.com/sindresorhus/got/issues/604
 				const redirectUrl = new URL(redirectBuffer, url);
 				const redirectString = redirectUrl.toString();
-				decodeURI(redirectString);
 
 				// eslint-disable-next-line no-inner-declarations
 				function isUnixSocketURL(url: URL) {

@@ -37,13 +37,16 @@ test('`url` is required', async t => {
 	);
 });
 
-test('`url` should be utf-8 encoded', async t => {
-	await t.throwsAsync(
-		got('https://example.com/%D2%E0%EB%EB%E8%ED'),
-		{
-			message: 'URI malformed'
-		}
-	);
+test('requests a `url` whose escapes are not utf-8 as is', withServer, async (t, server, got) => {
+	server.use(echoUrl);
+
+	t.is((await got('%D2%E0%EB%EB%E8%ED')).body, '/%D2%E0%EB%EB%E8%ED');
+});
+
+test('requests a `url` with a bare percent sign as is', withServer, async (t, server, got) => {
+	server.use(echoUrl);
+
+	t.is((await got('?scp=8&sq=the%')).body, '/?scp=8&sq=the%');
 });
 
 test('throws if no arguments provided', async t => {
