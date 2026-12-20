@@ -1,3 +1,9 @@
+## [11.8.15](https://github.com/kikobeats/got/compare/v11.8.14...v11.8.15) (2026-12-20)
+
+### Bug Fixes
+
+* request a url a browser would fetch as is ([#18](https://github.com/kikobeats/got/issues/18)) ([28ae883](https://github.com/kikobeats/got/commit/28ae883613e55986f4596ca5f741e21c53e13e94))
+
 ## [11.8.14](https://github.com/kikobeats/got/compare/v11.8.13...v11.8.14) (2026-12-19)
 
 ### Bug Fixes
