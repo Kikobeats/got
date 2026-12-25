@@ -9,6 +9,9 @@ import is from '@sindresorhus/is';
 import {Handler} from 'express';
 import getStream = require('get-stream');
 import pEvent = require('p-event');
+import fs = require('fs');
+import express = require('express');
+import {ExtendedHttpTestServer} from './helpers/create-http-test-server';
 import got, {HTTPError, RequestError} from '../source';
 import Request from '../source/core';
 import withServer from './helpers/with-server';
@@ -1132,6 +1135,18 @@ test('`createRetryStream` retries with the options and redirects of the failed r
 
 const retryOnce = {limit: 1, calculateDelay: ({computedValue}: {computedValue: number}) => computedValue && 1};
 
+const failFirst = (server: ExtendedHttpTestServer): string[] => {
+	const requests: string[] = [];
+
+	server.all('/', async (request: express.Request, response: express.Response) => {
+		requests.push(await getStream(request));
+		response.statusCode = requests.length === 1 ? 500 : 200;
+		response.end('ok');
+	});
+
+	return requests;
+};
+
 const retryStream = async (stream: Request): Promise<string> => {
 	const next = await new Promise<Request>((resolve, reject) => {
 		stream.once('error', reject);
@@ -1207,4 +1222,47 @@ test('`createRetryStream` keeps the `request` and `timeout` options after the `r
 
 	t.is(await retryStream(stream), 'ok');
 	t.is(calls, 2);
+});
+
+test('`createRetryStream` errors instead of waiting for a closed file `body` to open', withServer, async (t, server, got) => {
+	failFirst(server);
+
+	const stream = got.stream.post('', {body: fs.createReadStream(__filename), retry: {...retryOnce, methods: ['POST']}});
+
+	await t.throwsAsync(retryStream(stream), {message: 'The `body` stream has already been sent, pass a new one'});
+});
+
+test('promise retries send the fresh `body` stream of a `beforeRequest` hook', withServer, async (t, server, got) => {
+	const requests = failFirst(server);
+
+	const response = await got.put('', {
+		retry: {...retryOnce, methods: ['PUT']},
+		hooks: {
+			beforeRequest: [
+				options => {
+					const body = new PassThroughStream();
+					body.end('hello');
+					options.body = body;
+				}
+			]
+		}
+	});
+
+	t.is(response.body, 'ok');
+	t.deepEqual(requests, ['hello', 'hello']);
+});
+
+test('follows a 307 redirect with a `body` stream', withServer, async (t, server, got) => {
+	server.post('/', (_request, response) => {
+		response.redirect(307, '/final');
+	});
+
+	server.post('/final', (_request, response) => {
+		response.end('ok');
+	});
+
+	const body = new PassThroughStream();
+	body.end('hello');
+
+	t.is((await got.post('', {body})).body, 'ok');
 });

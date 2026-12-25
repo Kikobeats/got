@@ -584,7 +584,7 @@ const fn = (stream = got.stream('https://example.com')) => {
 fn();
 ```
 
-`createRetryStream()` returns the stream of the next attempt. Call it once: it requests the URL the redirects led to, with the changes made by `beforeRetry` hooks and the increased retry count. A `body` stream cannot be sent twice, so replace it in a `beforeRetry` hook.
+`createRetryStream()` returns the stream of the next attempt. Call it once: it requests the URL the redirects led to, with the changes made by `beforeRetry` hooks and the increased retry count. A `body` stream cannot be sent twice, so replace it in a `beforeRetry` hook, and delete `options.headers['content-length']` there if the size differs.
 
 ###### followRedirect
 
@@ -820,7 +820,7 @@ got('https://example.com', {
 Type: `Function[]`\
 Default: `[]`
 
-**Note:** When using streams, this hook is ignored.
+**Note:** With streams, this hook runs only when a `retry` listener is attached.
 
 Called with [normalized](source/normalize-arguments.ts) [request options](#options), the error and the retry count. Got will make no further changes to the request. This is especially useful when some extra work is required before the next try. Example:
 

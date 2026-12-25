@@ -1478,7 +1478,7 @@ export default class Request extends Duplex implements RequestEvents<Request> {
 
 		(async () => {
 			try {
-				if (this.options.body instanceof ReadStream) {
+				if (this.options.body instanceof ReadStream && !sentBodies.has(this.options.body)) {
 					await waitForOpenFile(this.options.body);
 				}
 
@@ -1965,10 +1965,6 @@ export default class Request extends Duplex implements RequestEvents<Request> {
 
 		this._cannotHaveBody = cannotHaveBody;
 
-		if (is.nodeStream(options.body) && sentBodies.has(options.body)) {
-			throw new TypeError('The `body` stream has already been sent, pass a new one');
-		}
-
 		if (hasPayload) {
 			if (cannotHaveBody) {
 				throw new TypeError(`The \`${options.method}\` method cannot be used with a body`);
@@ -2400,6 +2396,10 @@ export default class Request extends Duplex implements RequestEvents<Request> {
 
 		if (options.body && this[kBody] !== options.body) {
 			this[kBody] = options.body;
+		}
+
+		if (this.redirects.length === 0 && is.nodeStream(this[kBody]) && sentBodies.has(this[kBody] as NodeJS.ReadableStream)) {
+			throw new TypeError('The `body` stream has already been sent, pass a new one');
 		}
 
 		const {agent, request, timeout, url} = options;
