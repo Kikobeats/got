@@ -1125,6 +1125,7 @@ function isClientRequest(clientRequest: unknown): clientRequest is ClientRequest
 	return is.object(clientRequest) && !('statusCode' in clientRequest);
 }
 
+const sentBodies = new WeakSet<NodeJS.ReadableStream>();
 const cacheableStore = new WeakableMap<string | CacheableRequest.StorageAdapter, CacheableRequestFunction>();
 
 const waitForOpenFile = async (file: ReadStream): Promise<void> => new Promise((resolve, reject) => {
@@ -1179,6 +1180,29 @@ export const setNonEnumerableProperties = (sources: Array<Options | Defaults | u
 	}
 
 	Object.defineProperties(to, properties);
+};
+
+const payloadOptions = ['body', 'json', 'form'] as const;
+
+const replacedPayload = (previous: NormalizedOptions, updated: Options): Options => {
+	const replacement = payloadOptions.find(name => name in updated);
+
+	if (!replacement) {
+		return {};
+	}
+
+	const keepsContentType = previous[replacement] !== undefined && !isFormData(updated.body);
+
+	return {
+		body: updated.body,
+		json: updated.json,
+		form: updated.form,
+		headers: {
+			'content-length': undefined,
+			...(keepsContentType ? {} : {'content-type': undefined}),
+			...lowercaseKeys(updated.headers ?? {})
+		}
+	};
 };
 
 /**
@@ -1964,6 +1988,10 @@ export default class Request extends Duplex implements RequestEvents<Request> {
 
 		this._cannotHaveBody = cannotHaveBody;
 
+		if (is.nodeStream(options.body) && sentBodies.has(options.body)) {
+			throw new TypeError('The `body` stream has already been sent, pass a new one');
+		}
+
 		if (hasPayload) {
 			if (cannotHaveBody) {
 				throw new TypeError(`The \`${options.method}\` method cannot be used with a body`);
@@ -2295,6 +2323,7 @@ export default class Request extends Duplex implements RequestEvents<Request> {
 		const currentRequest = this.redirects.length === 0 ? this : request;
 
 		if (is.nodeStream(body)) {
+			sentBodies.add(body);
 			body.pipe(currentRequest);
 			body.once('error', (error: NodeJS.ErrnoException) => {
 				this._beforeError(new UploadError(error, this));
@@ -2398,9 +2427,13 @@ export default class Request extends Duplex implements RequestEvents<Request> {
 
 		const {agent, request, timeout, url} = options;
 
-		if (options.dnsCache && !('lookup' in options)) {
-			options.lookup = options.dnsCache.lookup;
+		const usesDnsCacheLookup = Boolean(options.dnsCache) && !('lookup' in options);
+
+		if (usesDnsCacheLookup) {
+			options.lookup = (options.dnsCache as CacheableLookup).lookup;
 		}
+
+		let derivedUnixOptions = false;
 
 		// UNIX sockets
 		if (url.hostname === 'unix') {
@@ -2409,6 +2442,7 @@ export default class Request extends Duplex implements RequestEvents<Request> {
 			if (matches?.groups) {
 				const {socketPath, path} = matches.groups;
 
+				derivedUnixOptions = true;
 				Object.assign(options, {
 					socketPath,
 					path,
@@ -2501,6 +2535,20 @@ export default class Request extends Duplex implements RequestEvents<Request> {
 			options.request = request;
 			options.timeout = timeout;
 			options.agent = agent;
+
+			if (usesDnsCacheLookup) {
+				delete options.lookup;
+			}
+
+			if (options.dnsLookupIpVersion !== undefined) {
+				delete requestOptions.family;
+			}
+
+			if (derivedUnixOptions) {
+				delete requestOptions.socketPath;
+				delete requestOptions.path;
+				delete requestOptions.host;
+			}
 
 			// HTTPS options restore
 			if (options.https) {
@@ -2664,8 +2712,26 @@ export default class Request extends Duplex implements RequestEvents<Request> {
 		})();
 	}
 
-	_createRetryStream(retryCount: number, updatedOptions?: Options): Request {
-		const options = updatedOptions ? Request.normalizeArguments(undefined, updatedOptions, this.options) : this.options;
+	_createRetryStream(retryCount: number, updatedOptions: Options = {}): Request {
+		const {url, searchParams} = updatedOptions;
+		const inherited = Request.normalizeArguments(undefined, {searchParams: undefined}, this.options);
+
+		if (url === undefined) {
+			inherited.searchParams = new URLSearchParams(inherited.url.search);
+		}
+
+		const options = Request.normalizeArguments(undefined, {
+			...updatedOptions,
+			searchParams,
+			...replacedPayload(this.options, updatedOptions)
+		}, inherited);
+
+		if (url === undefined && searchParams === undefined) {
+			options.searchParams = this.options.searchParams;
+		}
+
+		options[kIsNormalizedAlready] = true;
+
 		const request = new Request(undefined, options);
 		request.retryCount = retryCount;
 		return request;

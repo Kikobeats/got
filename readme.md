@@ -584,7 +584,9 @@ const fn = (stream = got.stream('https://example.com')) => {
 fn();
 ```
 
-`createRetryStream(updatedOptions?)` continues from the request that failed: it keeps the redirects already followed, the changes made by `beforeRetry` hooks and the retry count. Options passed to it are merged on top.
+`createRetryStream(updatedOptions?)` continues from the request that failed: it requests the URL the redirects led to, with the changes made by `beforeRetry` hooks and the increased retry count.
+
+Options passed to it are merged on top. `searchParams` are added to the query of that URL, a `url` replaces it along with its query, and a `body`, `json` or `form` replaces the previous payload. A `body` stream cannot be sent twice, so pass a new one, either here or in a `beforeRetry` hook.
 
 ###### followRedirect
 
@@ -1397,10 +1399,12 @@ If the `content-length` header is missing, `total` will be `undefined`.
 })();
 ```
 
-##### .once('retry', retryCount, error)
+##### .once('retry', retryCount, error, createRetryStream)
 
 To enable retrying on a Got stream, it is required to have a `retry` handler attached.\
 When this event is emitted, you should reset the stream you were writing to and prepare the body again.
+
+`createRetryStream(updatedOptions?)` returns the stream of the next attempt.
 
 See the [`retry`](#retry-stream) option for an example implementation.
 

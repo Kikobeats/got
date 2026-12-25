@@ -7,7 +7,7 @@ import isFormData from './is-form-data';
 const statAsync = promisify(stat);
 
 export default async (body: unknown, headers: ClientRequestArgs['headers']): Promise<number | undefined> => {
-	if (headers && 'content-length' in headers) {
+	if (headers?.['content-length'] !== undefined) {
 		return Number(headers['content-length']);
 	}
 
