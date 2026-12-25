@@ -10,6 +10,7 @@ import {Handler} from 'express';
 import getStream = require('get-stream');
 import pEvent = require('p-event');
 import got, {HTTPError, RequestError} from '../source';
+import Request from '../source/core';
 import withServer from './helpers/with-server';
 
 const retryAfterOn413 = 2;
@@ -1090,4 +1091,66 @@ test('promise does not retry when body is a stream', withServer, async (t, serve
 	});
 
 	t.is(response.retryCount, 0);
+});
+
+test('`createRetryStream` retries with the options and redirects of the failed request', withServer, async (t, server, got) => {
+	const requested: string[] = [];
+
+	server.get('/', (request, response) => {
+		requested.push(request.url);
+		response.redirect('/final');
+	});
+
+	server.get('/final', (request, response) => {
+		requested.push(`${request.url} ${String(request.headers.foo)}`);
+		response.statusCode = requested.length === 2 ? 500 : 200;
+		response.end('ok');
+	});
+
+	const stream = got.stream('', {
+		retry: {limit: 1, calculateDelay: ({computedValue}) => computedValue && 1},
+		hooks: {
+			beforeRetry: [
+				options => {
+					options.headers.foo = 'bar';
+				}
+			]
+		}
+	});
+
+	const retryStream = await new Promise<Request>((resolve, reject) => {
+		stream.once('error', reject);
+		stream.once('retry', (_retryCount, _error, createRetryStream) => {
+			resolve(createRetryStream());
+		});
+	});
+
+	t.is(retryStream.retryCount, 1);
+	t.is(await getStream(retryStream), 'ok');
+	t.deepEqual(requested, ['/', '/final undefined', '/final bar']);
+});
+
+test('`createRetryStream` merges updated options', withServer, async (t, server, got) => {
+	const seen: Array<string | undefined> = [];
+
+	server.get('/', (request, response) => {
+		seen.push(`${String(request.headers.foo)} ${String(request.headers.baz)}`);
+		response.statusCode = seen.length === 1 ? 500 : 200;
+		response.end('ok');
+	});
+
+	const stream = got.stream('', {
+		headers: {foo: 'bar'},
+		retry: {limit: 1, calculateDelay: ({computedValue}) => computedValue && 1}
+	});
+
+	const retryStream = await new Promise<Request>((resolve, reject) => {
+		stream.once('error', reject);
+		stream.once('retry', (_retryCount, _error, createRetryStream) => {
+			resolve(createRetryStream({headers: {baz: 'qux'}}));
+		});
+	});
+
+	t.is(await getStream(retryStream), 'ok');
+	t.deepEqual(seen, ['bar undefined', 'bar qux']);
 });

@@ -1107,7 +1107,7 @@ export interface RequestEvents<T> {
 
 	See `got.options.retry` for more information.
 	*/
-	& ((name: 'retry', listener: (retryCount: number, error: RequestError) => void) => T);
+	& ((name: 'retry', listener: (retryCount: number, error: RequestError, createRetryStream: (updatedOptions?: Options) => Request) => void) => T);
 }
 
 function validateSearchParameters(searchParameters: Record<string, unknown>): asserts searchParameters is Record<string, string | number | boolean | null | undefined> {
@@ -2652,7 +2652,7 @@ export default class Request extends Duplex implements RequestEvents<Request> {
 						}
 
 						this.destroy();
-						this.emit('retry', retryCount, error);
+						this.emit('retry', retryCount, error, (updatedOptions?: Options) => this._createRetryStream(retryCount, updatedOptions));
 					};
 
 					this[kRetryTimeout] = setTimeout(retry, backoff);
@@ -2662,6 +2662,13 @@ export default class Request extends Duplex implements RequestEvents<Request> {
 
 			void this._error(typedError);
 		})();
+	}
+
+	_createRetryStream(retryCount: number, updatedOptions?: Options): Request {
+		const options = updatedOptions ? Request.normalizeArguments(undefined, updatedOptions, this.options) : this.options;
+		const request = new Request(undefined, options);
+		request.retryCount = retryCount;
+		return request;
 	}
 
 	_read(): void {

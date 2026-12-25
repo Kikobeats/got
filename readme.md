@@ -565,10 +565,7 @@ const fs = require('fs');
 
 let writeStream;
 
-const fn = (retryCount = 0) => {
-	const stream = got.stream('https://example.com');
-	stream.retryCount = retryCount;
-
+const fn = (stream = got.stream('https://example.com')) => {
 	if (writeStream) {
 		writeStream.destroy();
 	}
@@ -579,11 +576,15 @@ const fn = (retryCount = 0) => {
 
 	// If you don't attach the listener, it will NOT make a retry.
 	// It automatically checks the listener count so it knows whether to retry or not :)
-	stream.once('retry', fn);
+	stream.once('retry', (retryCount, error, createRetryStream) => {
+		fn(createRetryStream());
+	});
 };
 
 fn();
 ```
+
+`createRetryStream(updatedOptions?)` continues from the request that failed: it keeps the redirects already followed, the changes made by `beforeRetry` hooks and the retry count. Options passed to it are merged on top.
 
 ###### followRedirect
 
