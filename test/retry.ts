@@ -1186,3 +1186,25 @@ test('`createRetryStream` errors instead of sending a `body` stream twice', with
 	await t.throwsAsync(retryStream(stream), {message: 'The `body` stream has already been sent, pass a new one'});
 	t.is(requests, 1);
 });
+
+test('`createRetryStream` keeps the `request` and `timeout` options after the `request` function throws', withServer, async (t, server, got) => {
+	server.get('/', (_request, response) => {
+		response.end('ok');
+	});
+
+	let calls = 0;
+	const request = (...args: Parameters<typeof http.request>) => {
+		calls++;
+
+		if (calls === 1) {
+			throw Object.assign(new Error('boom'), {code: 'ECONNRESET'});
+		}
+
+		return http.request(...args);
+	};
+
+	const stream = got.stream('', {request: request as any, timeout: 10000, retry: retryOnce});
+
+	t.is(await retryStream(stream), 'ok');
+	t.is(calls, 2);
+});

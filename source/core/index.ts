@@ -2497,46 +2497,50 @@ export default class Request extends Duplex implements RequestEvents<Request> {
 		}
 
 		try {
-			let requestOrResponse = await fn(url, requestOptions);
+			let requestOrResponse: ClientRequest | IncomingMessageWithTimings | ResponseLike | undefined;
 
-			if (is.undefined(requestOrResponse)) {
-				requestOrResponse = fallbackFn(url, requestOptions);
-			}
+			try {
+				requestOrResponse = await fn(url, requestOptions);
 
-			// Restore options
-			options.request = request;
-			options.timeout = timeout;
-			options.agent = agent;
-
-			// HTTPS options restore
-			if (options.https) {
-				if ('rejectUnauthorized' in options.https) {
-					delete requestOptions.rejectUnauthorized;
+				if (is.undefined(requestOrResponse)) {
+					requestOrResponse = fallbackFn(url, requestOptions);
 				}
+			} finally {
+				// Restore options
+				options.request = request;
+				options.timeout = timeout;
+				options.agent = agent;
 
-				if (options.https.checkServerIdentity) {
-					// @ts-expect-error - This one will be removed when we remove the alias.
-					delete requestOptions.checkServerIdentity;
-				}
+				// HTTPS options restore
+				if (options.https) {
+					if ('rejectUnauthorized' in options.https) {
+						delete requestOptions.rejectUnauthorized;
+					}
 
-				if (options.https.certificateAuthority) {
-					delete requestOptions.ca;
-				}
+					if (options.https.checkServerIdentity) {
+						// @ts-expect-error - This one will be removed when we remove the alias.
+						delete requestOptions.checkServerIdentity;
+					}
 
-				if (options.https.certificate) {
-					delete requestOptions.cert;
-				}
+					if (options.https.certificateAuthority) {
+						delete requestOptions.ca;
+					}
 
-				if (options.https.key) {
-					delete requestOptions.key;
-				}
+					if (options.https.certificate) {
+						delete requestOptions.cert;
+					}
 
-				if (options.https.passphrase) {
-					delete requestOptions.passphrase;
-				}
+					if (options.https.key) {
+						delete requestOptions.key;
+					}
 
-				if (options.https.pfx) {
-					delete requestOptions.pfx;
+					if (options.https.passphrase) {
+						delete requestOptions.passphrase;
+					}
+
+					if (options.https.pfx) {
+						delete requestOptions.pfx;
+					}
 				}
 			}
 
