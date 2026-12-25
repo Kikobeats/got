@@ -1107,7 +1107,7 @@ export interface RequestEvents<T> {
 
 	See `got.options.retry` for more information.
 	*/
-	& ((name: 'retry', listener: (retryCount: number, error: RequestError, createRetryStream: (updatedOptions?: Options) => Request) => void) => T);
+	& ((name: 'retry', listener: (retryCount: number, error: RequestError, createRetryStream: () => Request) => void) => T);
 }
 
 function validateSearchParameters(searchParameters: Record<string, unknown>): asserts searchParameters is Record<string, string | number | boolean | null | undefined> {
@@ -1180,29 +1180,6 @@ export const setNonEnumerableProperties = (sources: Array<Options | Defaults | u
 	}
 
 	Object.defineProperties(to, properties);
-};
-
-const payloadOptions = ['body', 'json', 'form'] as const;
-
-const replacedPayload = (previous: NormalizedOptions, updated: Options): Options => {
-	const replacement = payloadOptions.find(name => name in updated);
-
-	if (!replacement) {
-		return {};
-	}
-
-	const keepsContentType = previous[replacement] !== undefined && !isFormData(updated.body);
-
-	return {
-		body: updated.body,
-		json: updated.json,
-		form: updated.form,
-		headers: {
-			'content-length': undefined,
-			...(keepsContentType ? {} : {'content-type': undefined}),
-			...lowercaseKeys(updated.headers ?? {})
-		}
-	};
 };
 
 /**
@@ -2427,13 +2404,9 @@ export default class Request extends Duplex implements RequestEvents<Request> {
 
 		const {agent, request, timeout, url} = options;
 
-		const usesDnsCacheLookup = Boolean(options.dnsCache) && !('lookup' in options);
-
-		if (usesDnsCacheLookup) {
-			options.lookup = (options.dnsCache as CacheableLookup).lookup;
+		if (options.dnsCache && !('lookup' in options)) {
+			options.lookup = options.dnsCache.lookup;
 		}
-
-		let derivedUnixOptions = false;
 
 		// UNIX sockets
 		if (url.hostname === 'unix') {
@@ -2442,7 +2415,6 @@ export default class Request extends Duplex implements RequestEvents<Request> {
 			if (matches?.groups) {
 				const {socketPath, path} = matches.groups;
 
-				derivedUnixOptions = true;
 				Object.assign(options, {
 					socketPath,
 					path,
@@ -2535,20 +2507,6 @@ export default class Request extends Duplex implements RequestEvents<Request> {
 			options.request = request;
 			options.timeout = timeout;
 			options.agent = agent;
-
-			if (usesDnsCacheLookup) {
-				delete options.lookup;
-			}
-
-			if (options.dnsLookupIpVersion !== undefined) {
-				delete requestOptions.family;
-			}
-
-			if (derivedUnixOptions) {
-				delete requestOptions.socketPath;
-				delete requestOptions.path;
-				delete requestOptions.host;
-			}
 
 			// HTTPS options restore
 			if (options.https) {
@@ -2700,7 +2658,7 @@ export default class Request extends Duplex implements RequestEvents<Request> {
 						}
 
 						this.destroy();
-						this.emit('retry', retryCount, error, (updatedOptions?: Options) => this._createRetryStream(retryCount, updatedOptions));
+						this.emit('retry', retryCount, error, () => this._createRetryStream(retryCount));
 					};
 
 					this[kRetryTimeout] = setTimeout(retry, backoff);
@@ -2712,27 +2670,9 @@ export default class Request extends Duplex implements RequestEvents<Request> {
 		})();
 	}
 
-	_createRetryStream(retryCount: number, updatedOptions: Options = {}): Request {
-		const {url, searchParams} = updatedOptions;
-		const inherited = Request.normalizeArguments(undefined, {searchParams: undefined}, this.options);
-
-		if (url === undefined) {
-			inherited.searchParams = new URLSearchParams(inherited.url.search);
-		}
-
-		const options = Request.normalizeArguments(undefined, {
-			...updatedOptions,
-			searchParams,
-			...replacedPayload(this.options, updatedOptions)
-		}, inherited);
-
-		if (url === undefined && searchParams === undefined) {
-			options.searchParams = this.options.searchParams;
-		}
-
-		options[kIsNormalizedAlready] = true;
-
-		const request = new Request(undefined, options);
+	_createRetryStream(retryCount: number): Request {
+		this.options[kIsNormalizedAlready] = true;
+		const request = new Request(undefined, this.options);
 		request.retryCount = retryCount;
 		return request;
 	}

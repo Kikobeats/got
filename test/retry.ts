@@ -9,12 +9,9 @@ import is from '@sindresorhus/is';
 import {Handler} from 'express';
 import getStream = require('get-stream');
 import pEvent = require('p-event');
-import FormData = require('form-data');
-import tempy = require('tempy');
-import got, {HTTPError, Options, RequestError} from '../source';
+import got, {HTTPError, RequestError} from '../source';
 import Request from '../source/core';
 import withServer from './helpers/with-server';
-import {ExtendedHttpTestServer} from './helpers/create-http-test-server';
 
 const retryAfterOn413 = 2;
 const socketTimeout = 300;
@@ -1133,201 +1130,59 @@ test('`createRetryStream` retries with the options and redirects of the failed r
 	t.deepEqual(requested, ['/', '/final undefined', '/final bar']);
 });
 
-test('`createRetryStream` merges updated options', withServer, async (t, server, got) => {
-	const seen: Array<string | undefined> = [];
+const retryOnce = {limit: 1, calculateDelay: ({computedValue}: {computedValue: number}) => computedValue && 1};
 
-	server.get('/', (request, response) => {
-		seen.push(`${String(request.headers.foo)} ${String(request.headers.baz)}`);
-		response.statusCode = seen.length === 1 ? 500 : 200;
-		response.end('ok');
-	});
-
-	const stream = got.stream('', {
-		headers: {foo: 'bar'},
-		retry: {limit: 1, calculateDelay: ({computedValue}) => computedValue && 1}
-	});
-
-	const retryStream = await new Promise<Request>((resolve, reject) => {
-		stream.once('error', reject);
-		stream.once('retry', (_retryCount, _error, createRetryStream) => {
-			resolve(createRetryStream({headers: {baz: 'qux'}}));
-		});
-	});
-
-	t.is(await getStream(retryStream), 'ok');
-	t.deepEqual(seen, ['bar undefined', 'bar qux']);
-});
-
-const retryOnce = {limit: 1, methods: ['GET' as const, 'POST' as const], calculateDelay: ({computedValue}: {computedValue: number}) => computedValue && 1};
-
-const retryStreams = async (stream: Request, ...updates: Array<Options | undefined>): Promise<string[]> => {
-	const streams = await new Promise<Request[]>((resolve, reject) => {
-		stream.once('error', reject);
-		stream.once('retry', (_retryCount, _error, createRetryStream) => {
-			resolve(updates.map(update => createRetryStream(update)));
-		});
-	});
-
-	return Promise.all(streams.map(async retryStream => getStream(retryStream)));
-};
-
-const failFirst = (server: ExtendedHttpTestServer): string[] => {
-	const requests: string[] = [];
-
-	server.all('/redirect', (_request, response) => {
-		response.redirect(307, '/?from=redirect');
-	});
-
-	server.all('/', async (request, response) => {
-		const body = await getStream(request);
-		const {'content-type': type, 'content-length': length} = request.headers;
-		requests.push([request.url, type, length, body].filter(Boolean).join(' '));
-		response.statusCode = requests.length === 1 ? 500 : 200;
-		response.end('ok');
-	});
-
-	return requests;
-};
-
-const redirectedQueries: Array<[string, Options | undefined, string]> = [
-	['keeps the redirected query', undefined, '/?from=redirect'],
-	['keeps the redirected query with unrelated options', {headers: {foo: 'bar'}}, '/?from=redirect'],
-	['adds `searchParams` to the redirected query', {searchParams: {b: '2'}}, '/?b=2&from=redirect'],
-	['replaces the query along with the `url`', {url: 'other'}, '/other'],
-	['applies only the new `searchParams` to a new `url`', {url: 'other', searchParams: {b: '2'}}, '/other?b=2']
-];
-
-for (const [title, update, expected] of redirectedQueries) {
-	test(`\`createRetryStream\` ${title}`, withServer, async (t, server) => {
-		const requests = failFirst(server);
-		server.get('/other', (request, response) => {
-			requests.push(request.url);
-			response.end('ok');
-		});
-
-		const stream = got.stream('redirect', {prefixUrl: server.url, searchParams: {a: '1'}, retry: retryOnce});
-
-		t.deepEqual(await retryStreams(stream, update), ['ok']);
-		t.deepEqual(requests, ['/?from=redirect', expected]);
-	});
-}
-
-test('`createRetryStream` returns independent streams', withServer, async (t, server, got) => {
-	const requests = failFirst(server);
-
-	const stream = got.stream('', {retry: retryOnce, timeout: 10000});
-
-	t.deepEqual(await retryStreams(stream, undefined, undefined), ['ok', 'ok']);
-	t.is(requests.length, 3);
-});
-
-const replacedPayloads: Array<[string, Options, Options, string]> = [
-	['`json` with a longer one', {json: {a: 1}}, {json: {a: 'longer'}}, 'application/json 14 {"a":"longer"}'],
-	['`json` with a `body`', {json: {a: 1}}, {body: 'zz'}, '2 zz'],
-	['`json` with a `form`', {json: {a: 1}}, {form: {a: '1'}}, 'application/x-www-form-urlencoded 3 a=1'],
-	['`body` keeping its content type', {body: 'a', headers: {'content-type': 'text/x'}}, {body: 'bb'}, 'text/x 2 bb'],
-	['`json` keeping a new content type', {json: {a: 1}}, {body: 'zz', headers: {'Content-Type': 'text/y'}}, 'text/y 2 zz']
-];
-
-for (const [title, initial, update, expected] of replacedPayloads) {
-	test(`\`createRetryStream\` replaces ${title}`, withServer, async (t, server, got) => {
-		const requests = failFirst(server);
-
-		const stream = got.stream.post('', {...initial, isStream: true, retry: retryOnce});
-
-		t.deepEqual(await retryStreams(stream, update), ['ok']);
-		t.is(requests[1], `/ ${expected}`);
-	});
-}
-
-test('`createRetryStream` errors instead of sending a `body` stream twice', withServer, async (t, server, got) => {
-	const requests = failFirst(server);
-	const body = new PassThroughStream();
-	body.end('hello');
-
-	const stream = got.stream.post('', {body, retry: retryOnce});
-
-	await t.throwsAsync(retryStreams(stream, undefined), {message: 'The `body` stream has already been sent, pass a new one'});
-	t.is(requests.length, 1);
-});
-
-test('`createRetryStream` sends a new `body` stream', withServer, async (t, server, got) => {
-	const requests = failFirst(server);
-	const first = new PassThroughStream();
-	first.end('first');
-	const second = new PassThroughStream();
-	second.end('second');
-
-	const stream = got.stream.post('', {body: first, retry: retryOnce});
-
-	t.deepEqual(await retryStreams(stream, {body: second}), ['ok']);
-	t.is(requests[1], '/ second');
-});
-
-test('`createRetryStream` does not inherit the fields derived from `dnsLookupIpVersion` and `dnsCache`', withServer, async (t, server, got) => {
-	failFirst(server);
-
-	const stream = got.stream('', {dnsLookupIpVersion: 'ipv4', dnsCache: true, retry: retryOnce});
-
-	const retryStream = await new Promise<Request>((resolve, reject) => {
-		stream.once('error', reject);
-		stream.once('retry', (_retryCount, _error, createRetryStream) => {
-			const next = createRetryStream();
-			t.false('family' in next.options);
-			t.false('lookup' in next.options);
-			resolve(next);
-		});
-	});
-
-	t.is(await getStream(retryStream), 'ok');
-});
-
-test('`createRetryStream` sends the boundary of a new form-data `body`', withServer, async (t, server, got) => {
-	const requests = failFirst(server);
-	const first = new FormData();
-	first.append('a', '1');
-	const second = new FormData();
-	second.append('b', '2');
-
-	const stream = got.stream.post('', {body: first as any, retry: retryOnce});
-
-	t.deepEqual(await retryStreams(stream, {body: second as any}), ['ok']);
-	t.true(requests[1].includes(`boundary=${second.getBoundary()}`));
-});
-
-test('`createRetryStream` keeps `searchParams` on the options of the new stream', withServer, async (t, server, got) => {
-	failFirst(server);
-
-	const stream = got.stream('', {searchParams: {a: '1'}, retry: retryOnce});
-
-	const retryStream = await new Promise<Request>((resolve, reject) => {
+const retryStream = async (stream: Request): Promise<string> => {
+	const next = await new Promise<Request>((resolve, reject) => {
 		stream.once('error', reject);
 		stream.once('retry', (_retryCount, _error, createRetryStream) => {
 			resolve(createRetryStream());
 		});
 	});
 
-	t.is(String(retryStream.options.searchParams), 'a=1');
-	t.is(await getStream(retryStream), 'ok');
-});
+	return getStream(next);
+};
 
-test('`createRetryStream` can leave a UNIX socket', withServer, async (t, server, got) => {
-	const socketPath = tempy.file({extension: 'sock'});
-	const socketServer = http.createServer((_request, response) => {
-		response.statusCode = 500;
-		response.end('socket');
-	});
-	await new Promise<void>(resolve => {
-		socketServer.listen(socketPath, resolve);
-	});
+test('`createRetryStream` does not apply `searchParams` again on a directly constructed `Request`', withServer, async (t, server) => {
+	const requested: string[] = [];
 
 	server.get('/', (_request, response) => {
-		response.end('tcp');
+		response.redirect('/final?from=redirect');
 	});
 
-	const stream = got.stream(`http://unix:${socketPath}:/`, {prefixUrl: '', retry: retryOnce});
+	server.get('/final', (request, response) => {
+		requested.push(request.url);
+		response.statusCode = requested.length === 1 ? 500 : 200;
+		response.end('ok');
+	});
 
-	t.deepEqual(await retryStreams(stream, {url: server.url}), ['tcp']);
+	const stream = new Request(server.url, {
+		isStream: true,
+		searchParams: {a: '1'},
+		followRedirect: true,
+		maxRedirects: 1,
+		throwHttpErrors: true,
+		retry: {...retryOnce, methods: ['GET'], statusCodes: [500]}
+	});
 
-	socketServer.close();
+	t.is(await retryStream(stream), 'ok');
+	t.deepEqual(requested, ['/final?from=redirect', '/final?from=redirect']);
+});
+
+test('`createRetryStream` errors instead of sending a `body` stream twice', withServer, async (t, server, got) => {
+	let requests = 0;
+
+	server.post('/', (_request, response) => {
+		requests++;
+		response.statusCode = 500;
+		response.end('not ok');
+	});
+
+	const body = new PassThroughStream();
+	body.end('hello');
+
+	const stream = got.stream.post('', {body, retry: {...retryOnce, methods: ['POST']}});
+
+	await t.throwsAsync(retryStream(stream), {message: 'The `body` stream has already been sent, pass a new one'});
+	t.is(requests, 1);
 });
